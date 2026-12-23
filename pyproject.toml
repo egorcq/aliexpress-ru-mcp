@@ -1,0 +1,27 @@
+[project]
+name = "aliexpress-ru-mcp"
+version = "0.1.0"
+description = "MCP-сервер для aliexpress.ru: поиск товаров и карточки через отдельное окно Chrome (CDP)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "mcp[cli]>=1.12,<2",
+    "playwright>=1.50",
+]
+
+[project.scripts]
+aliexpress-ru-mcp = "aliexpress_ru_mcp.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

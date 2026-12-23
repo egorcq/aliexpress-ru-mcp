@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+src/*.egg-info/
+build/
+dist/
+
+# Окружения
+.venv/
+venv/
+
+# Тесты
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Локальное состояние сервера (профиль Chrome, скриншоты, логи)
+profile/
+screenshots/
+*.log
+
+# Редакторы и ОС
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
