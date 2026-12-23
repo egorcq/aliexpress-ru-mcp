@@ -40,7 +40,7 @@ strictly and open after the human passes a check once (cookies persist in the pr
 ## Установка
 
 ```powershell
-git clone https://github.com/<user>/aliexpress-ru-mcp.git
+git clone https://github.com/egorcq/aliexpress-ru-mcp.git
 cd aliexpress-ru-mcp
 uv sync --python 3.12        # создаст .venv в проекте
 uv run pytest -q             # 5 тестов парсера
