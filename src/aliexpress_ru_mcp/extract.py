@@ -47,6 +47,23 @@ DISCOUNT_RE = re.compile(r"^-\s?(\d{1,2})%$")
 RATING_RE = re.compile(r"^\d(?:[.,]\d)?$")
 ORDERS_RE = re.compile(r"([\d\s\u00a0]+)\s*(купили|заказов|продано|продан)", re.I)
 SHIPPING_RE = re.compile(r"(дн|день|дней|бесплатн|доставк|почт)", re.I)
+PRICE_VALUE_RE = re.compile(r"(\d[\d\s\u00a0]{0,12})(?:[.,]\d{1,2})?\s*(?:₽|руб)", re.I)
+
+
+def price_value(text: str | None) -> int | None:
+    """Достаёт сумму именно перед знаком валюты: 'до 14 дней, от 104 ₽' → 104."""
+    if not text:
+        return None
+    match = PRICE_VALUE_RE.search(text)
+    if not match:
+        return None
+    digits = re.sub(r"\D", "", match.group(1))
+    return int(digits) if digits else None
+
+
+def is_shipping(text: str) -> bool:
+    """Строка про доставку, а не про цену."""
+    return bool(SHIPPING_RE.search(text)) or "бесплатно" in text.lower()
 
 
 def to_int(value: str | None) -> int | None:
@@ -76,10 +93,16 @@ def parse_card(raw: dict) -> dict:
 
     for position, text in enumerate(texts):
         stripped = text.strip()
+        # строки доставки («бесплатно», «до 14 дней, от 104 ₽») — не цена товара
+        if is_shipping(stripped):
+            shipping = shipping or stripped
+            continue
         if "₽" in stripped or "руб" in stripped.lower():
-            value = to_int(stripped)
+            value = price_value(stripped)
             if value is not None:
                 prices.append((position, value))
+            if SHIPPING_RE.search(stripped):
+                shipping = shipping or stripped
             continue
         match = DISCOUNT_RE.match(stripped)
         if match and discount_pos is None:
@@ -93,9 +116,6 @@ def parse_card(raw: dict) -> dict:
         if match and orders is None:
             orders = to_int(match.group(1))
             continue
-        if SHIPPING_RE.search(stripped) and len(stripped) < 60:
-            shipping = shipping or stripped
-            continue
         if len(stripped) >= 25 and title is None:
             title = stripped
             continue
@@ -107,12 +127,14 @@ def parse_card(raw: dict) -> dict:
     if discount_pos is not None:
         before = [value for position, value in prices if position < discount_pos]
         after = [value for position, value in prices if position > discount_pos]
-        if before and after:
-            price_old, price = before[-1], after[0]
-        elif after:
+        if after:
             price = after[0]
+            price_old = before[-1] if before else None
+        elif len(before) >= 2:
+            # «79 ₽ | 162 ₽ | -51%»: текущая цена идёт первой, процент — в конце
+            price, price_old = before[0], before[1]
         elif before:
-            price = before[-1]
+            price = before[0]
     elif prices:
         price = prices[0][1]
         if len(prices) > 1:

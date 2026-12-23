@@ -258,7 +258,17 @@ def main() -> None:
         config.cdp_port,
         config.headless,
     )
-    mcp.run()
+    try:
+        mcp.run()
+    finally:
+        # при выходе клиента не оставляем за собой окно Chrome и висящий мьютекс
+        try:
+            if browser.cdp_alive:
+                asyncio.run(browser.close())
+        except Exception:  # noqa: BLE001 - завершение best-effort
+            log.warning("не удалось закрыть Chrome при выходе", exc_info=True)
+        finally:
+            browser.release_instance()
 
 
 if __name__ == "__main__":

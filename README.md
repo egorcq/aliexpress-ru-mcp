@@ -43,7 +43,7 @@ strictly and open after the human passes a check once (cookies persist in the pr
 git clone https://github.com/egorcq/aliexpress-ru-mcp.git
 cd aliexpress-ru-mcp
 uv sync --python 3.12        # создаст .venv в проекте
-uv run pytest -q             # 5 тестов парсера
+uv run pytest -q             # 8 тестов парсера (цены, скидки, строки доставки)
 ```
 
 Chrome используется установленный (`C:\Program Files\Google\Chrome\Application\chrome.exe`),
@@ -122,6 +122,11 @@ aliexpress.ru
 Chrome живёт отдельно от сервера: окно, вход и пройденная проверка переживают
 перезапуск MCP-клиента. Через `ALIEXPRESS_MCP_IDLE_SECONDS` окно закрывается после
 простоя, а следующий вызов открывает его снова.
+
+Запуск Chrome защищён мьютексом (`SingleInstance`): если окно уже поднимает другой
+экземпляр сервера, второй Chrome с тем же профилем не стартует — именно это ломало
+lock-файлы профиля и приводило к падениям браузера. При выходе клиента сервер
+закрывает Chrome и освобождает мьютекс.
 
 ## Лицензия
 

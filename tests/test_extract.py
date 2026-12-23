@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aliexpress_ru_mcp.extract import parse_card, parse_items_total, to_int
+from aliexpress_ru_mcp.extract import parse_card, parse_items_total, price_value, to_int
 
 
 def card(texts: list[str]) -> dict:
@@ -75,3 +75,51 @@ def test_swapped_prices_are_normalized() -> None:
 def test_items_total() -> None:
     assert parse_items_total("Найдено 10 000+ товаров") == 10000
     assert parse_items_total("ничего не найдено") is None
+
+
+def test_delivery_line_is_not_a_price() -> None:
+    """«до 14 дней, от 104 ₽» — это доставка; раньше парсер принимал её за 14 ₽."""
+    data = parse_card(
+        card(
+            [
+                "241 ₽",
+                "253 ₽",
+                "-5%",
+                "ESP32-DevKitC плата Wi-Fi + Bluetooth",
+                "4.8",
+                "7 932 купили",
+                "до 14 дней, от 104 ₽",
+            ]
+        )
+    )
+    assert data["price"] == 241
+    assert data["price_old"] == 253
+    assert data["discount_percent"] == -5
+    assert data["shipping"] == "до 14 дней, от 104 ₽"
+
+
+def test_discount_at_the_end_keeps_first_price() -> None:
+    """«79 ₽ | 162 ₽ | -51%»: текущая цена идёт первой, процент — последним."""
+    data = parse_card(
+        card(
+            [
+                "79 ₽",
+                "162 ₽",
+                "-51%",
+                "Samsung 990 PRO M.2 2280 SSD 512ГБ",
+                "5.0",
+                "14 купили",
+                "до 10 дней, бесплатно",
+            ]
+        )
+    )
+    assert data["price"] == 79
+    assert data["price_old"] == 162
+    assert data["discount_percent"] == -51
+    assert "бесплатно" not in data["badges"]
+
+
+def test_price_value_extracts_amount_before_currency() -> None:
+    assert price_value("до 14 дней, от 104 ₽") == 104
+    assert price_value("1 590 ₽ с купоном") == 1590
+    assert price_value("4 361,65 ₽") == 4361

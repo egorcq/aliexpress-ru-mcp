@@ -8,13 +8,17 @@ Chrome запускается как самостоятельный процес
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import json
 import logging
+import os
 import random
 import re
 import subprocess
+import tempfile
 import time
 import urllib.request
+from pathlib import Path
 from urllib.parse import quote, urlparse
 
 from playwright.async_api import Browser, Page, Playwright, async_playwright
@@ -34,6 +38,60 @@ BLOCK_MARKERS = (
 LOGIN_MARKERS = ("Войти",)
 
 log = logging.getLogger("aliexpress_ru_mcp")
+
+ERROR_ALREADY_EXISTS = 183
+
+
+class SingleInstance:
+    """Не даёт двум процессам сервера запускать Chrome с одним профилем.
+
+    Два Chrome на одном профиле — главная причина падений («Chrome не открыл порт
+    отладки», отчёты о сбое): второй процесс ломает lock-файлы первого.
+    На Windows используется именованный мьютекс, он освобождается при выходе процесса.
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._handle: int | None = None
+        self._file = None
+
+    def acquire(self) -> bool:
+        if self._handle is not None or self._file is not None:
+            return True
+        if os.name == "nt":
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.CreateMutexW(None, False, f"Local\\{self.name}")
+            if not handle:
+                return False
+            if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+                # мьютекс уже держит другой процесс: закрываем свой handle, чтобы не течь
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+                return False
+            self._handle = handle
+            return True
+        import fcntl
+
+        path = Path(tempfile.gettempdir()) / f"{self.name}.lock"
+        self._file = open(path, "w", encoding="utf-8")  # noqa: SIM115 - живёт до release
+        try:
+            fcntl.flock(self._file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            self._file.close()
+            self._file = None
+            return False
+
+    def release(self) -> None:
+        if os.name == "nt":
+            if self._handle:
+                ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self._handle))
+            self._handle = None
+        elif self._file is not None:
+            import fcntl
+
+            fcntl.flock(self._file, fcntl.LOCK_UN)
+            self._file.close()
+            self._file = None
 
 
 class AliExpressError(RuntimeError):
@@ -94,6 +152,7 @@ class AliExpressBrowser:
         self._last_nav = 0.0
         self._last_use = time.monotonic()
         self._idle_task: asyncio.Task | None = None
+        self._instance = SingleInstance(f"aliexpress-ru-mcp-{config.cdp_port}")
         self.lock = asyncio.Lock()
 
     # --- процесс Chrome -------------------------------------------------
@@ -113,6 +172,17 @@ class AliExpressBrowser:
         """Запускает Chrome, если порт отладки ещё не слушается."""
         if self._cdp_alive():
             return
+        if not self._instance.acquire():
+            # Chrome поднимает другой экземпляр сервера — ждём его порт, второй Chrome не плодим
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if self._cdp_alive():
+                    return
+                time.sleep(0.5)
+            raise AliExpressError(
+                "Chrome уже запускается другим экземпляром сервера. Закройте лишние процессы "
+                "aliexpress_ru_mcp или повторите через минуту."
+            )
         binary = self.config.chrome_binary
         if not binary.exists():
             raise AliExpressError(
@@ -183,7 +253,12 @@ class AliExpressBrowser:
                 await asyncio.sleep(0.25)
         self._browser = None
         self._page = None
+        self._instance.release()
         return was_running
+
+    def release_instance(self) -> None:
+        """Отпускает мьютекс запуска Chrome (вызывается при завершении процесса)."""
+        self._instance.release()
 
     # --- вкладка и навигация --------------------------------------------
 

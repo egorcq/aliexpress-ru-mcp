@@ -1,6 +1,6 @@
 [project]
 name = "aliexpress-ru-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP-сервер для aliexpress.ru: поиск товаров и карточки через отдельное окно Chrome (CDP)"
 readme = "README.md"
 requires-python = ">=3.12"
