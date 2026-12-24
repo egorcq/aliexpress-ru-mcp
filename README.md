@@ -31,23 +31,39 @@ strictly and open after the human passes a check once (cookies persist in the pr
 | `aliexpress_save_images` | скачивает фото с `aliexpress-media.com` в папку |
 | `aliexpress_close_browser` | закрывает окно, следующий вызов откроет снова |
 
+## Установка одной командой
+
+Полная установка «с нуля» — четыре строки, дальше сервер сам появится в Cline:
+
+```powershell
+git clone https://github.com/egorcq/aliexpress-ru-mcp.git
+cd aliexpress-ru-mcp
+uv sync --python 3.12          # создаёт .venv и ставит зависимости
+python scripts\install.py      # прописывает сервер "aliexpress" в Cline (--dry-run — только показать)
+```
+
+`install.py` находит конфиг Cline (`%USERPROFILE%\.cline\data\settings\cline_mcp_settings.json`,
+резерв — VS Code-расширение), добавляет запись `aliexpress` с путём к Chrome и **не трогает остальные
+серверы**. После этого перезагрузите окно Cline (MCP Servers → обновить).
+
+Проверка: `uv run pytest -q` — 8 тестов парсера.
+
+### Если вам дали ссылку на этот репозиторий (инструкция для AI-агента)
+
+1. `git clone https://github.com/egorcq/aliexpress-ru-mcp.git` и перейти в каталог.
+2. `uv sync --python 3.12`.
+3. `python scripts\install.py` (Windows) или `python scripts/install.py` (macOS/Linux).
+4. Попросить пользователя перезагрузить окно Cline.
+5. Вызвать `aliexpress_status` — сервер должен открыть Chrome **свёрнутым** и вернуть `url`, `title`, `blocked`.
+
+Ничего больше настраивать не нужно: ключи API не требуются, профиль Chrome, пути и переменные
+окружения установщик прописывает сам.
+
 ## Требования
 
 - Python **3.12+** и [uv](https://docs.astral.sh/uv/);
 - установленный Google Chrome (браузеры Playwright не скачиваются);
 - проверено на Windows 11 + Chrome 159, Python 3.12.15.
-
-## Установка
-
-```powershell
-git clone https://github.com/egorcq/aliexpress-ru-mcp.git
-cd aliexpress-ru-mcp
-uv sync --python 3.12        # создаст .venv в проекте
-uv run pytest -q             # 8 тестов парсера (цены, скидки, строки доставки)
-```
-
-Chrome используется установленный (`C:\Program Files\Google\Chrome\Application\chrome.exe`),
-браузеры Playwright не скачиваются.
 
 ## Подключение к Cline
 
