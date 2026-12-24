@@ -153,6 +153,8 @@ class AliExpressBrowser:
         self._last_use = time.monotonic()
         self._idle_task: asyncio.Task | None = None
         self._instance = SingleInstance(f"aliexpress-ru-mcp-{config.cdp_port}")
+        self._chrome_pid: int | None = None
+        self._window_minimized = False
         self.lock = asyncio.Lock()
 
     # --- процесс Chrome -------------------------------------------------
@@ -201,12 +203,13 @@ class AliExpressBrowser:
         ]
         if self.config.headless:
             args.insert(1, "--headless=new")
-        subprocess.Popen(
+        process = subprocess.Popen(
             args,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        self._chrome_pid = process.pid
         deadline = time.monotonic() + 30
         while not self._cdp_alive():
             if time.monotonic() > deadline:
@@ -253,12 +256,87 @@ class AliExpressBrowser:
                 await asyncio.sleep(0.25)
         self._browser = None
         self._page = None
+        self._window_minimized = False
         self._instance.release()
         return was_running
 
     def release_instance(self) -> None:
         """Отпускает мьютекс запуска Chrome (вызывается при завершении процесса)."""
         self._instance.release()
+
+    # --- управление окном ------------------------------------------------
+
+    async def _window_session(self, page: Page):
+        session = await page.context.new_cdp_session(page)
+        try:
+            info = await session.send("Browser.getWindowForTarget")
+        except Exception:
+            await session.detach()
+            raise
+        return session, int(info["windowId"])
+
+    def _win32_window_state(self, state: str) -> bool:
+        """Резерв для Windows, если CDP не смог изменить состояние окна."""
+        if os.name != "nt" or not self._chrome_pid:
+            return False
+        user32 = ctypes.windll.user32
+        codes = {"minimized": 6, "fullscreen": 3}  # SW_MINIMIZE, SW_SHOWMAXIMIZED
+        code = codes.get(state)
+        if code is None:
+            return False
+        targets: list[int] = []
+
+        @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        def _enum(hwnd, _lparam):
+            pid = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == self._chrome_pid and user32.IsWindowVisible(hwnd):
+                if user32.GetWindowTextLengthW(hwnd):
+                    targets.append(hwnd)
+            return True
+
+        user32.EnumWindows(_enum, 0)
+        for hwnd in targets:
+            user32.ShowWindow(hwnd, code)
+        return bool(targets)
+
+    async def set_window_state(self, page: Page, state: str) -> bool:
+        """Состояние окна: minimized | normal | maximized | fullscreen."""
+        session = None
+        try:
+            session, window_id = await self._window_session(page)
+            await session.send(
+                "Browser.setWindowBounds",
+                {"windowId": window_id, "bounds": {"windowState": state}},
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001 - CDP может не знать про окно
+            log.debug("CDP не изменил состояние окна (%s): %s", state, exc)
+            return False if self.config.headless else self._win32_window_state(state)
+        finally:
+            if session is not None:
+                try:
+                    await session.detach()
+                except Exception:  # noqa: BLE001 - detach best-effort
+                    pass
+
+    async def minimize_window(self, page: Page) -> None:
+        """Сворачивает окно, чтобы оно не мешало работать в других программах."""
+        if self.config.headless:
+            return
+        if await self.set_window_state(page, "minimized"):
+            self._window_minimized = True
+
+    async def focus_for_user(self, page: Page) -> None:
+        """Разворачивает окно на весь экран и выводит вперёд — для ввода капчи."""
+        if self.config.headless:
+            return
+        await self.set_window_state(page, "fullscreen")
+        self._window_minimized = False
+        try:
+            await page.bring_to_front()
+        except Exception:  # noqa: BLE001 - фокус не критичен
+            pass
 
     # --- вкладка и навигация --------------------------------------------
 
@@ -273,6 +351,9 @@ class AliExpressBrowser:
         pages = [page for page in context.pages if not page.is_closed()]
         ours = [page for page in pages if host_allowed(page.url)]
         self._page = ours[0] if ours else (pages[0] if pages else await context.new_page())
+        # окно запускается свёрнутым: работаем в фоне и не мешаем другим программам
+        if not self.config.headless and not self._window_minimized:
+            await self.minimize_window(self._page)
         return self._page
 
     async def _throttle(self) -> None:
@@ -315,26 +396,23 @@ class AliExpressBrowser:
         }
         if blocked:
             info["action_needed"] = (
-                "AliExpress показал проверку «вы не робот». Попросите пользователя пройти её в окне "
-                "Chrome (AliExpress) и вызовите aliexpress_wait_for_user. Сами проверку не проходите."
+                "AliExpress показал проверку «вы не робот». Окно Chrome развёрнуто на весь экран — "
+                "пользователю нужно пройти проверку, у него есть 5 минут: вызовите aliexpress_wait_for_user. "
+                "Сами проверку не проходите."
             )
-            try:
-                await page.bring_to_front()
-            except Exception:  # noqa: BLE001 - окно может быть свёрнуто
-                pass
+            # разворачиваем окно только когда появилась капча
+            await self.focus_for_user(page)
         return info
 
     async def wait_until_clear(self, timeout_s: int = 300, poll_s: float = 3.0) -> dict:
-        """Ждёт, пока человек пройдёт проверку, и возвращает состояние страницы."""
+        """Ждёт до 5 минут, пока человек пройдёт проверку, затем сворачивает окно обратно."""
         page = await self.page()
-        try:
-            await page.bring_to_front()
-        except Exception:  # noqa: BLE001 - фокус не критичен
-            pass
+        await self.focus_for_user(page)
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             state = await self.state(page)
             if not state["blocked"]:
+                await self.minimize_window(page)
                 return state
             await asyncio.sleep(poll_s)
         state = await self.state(page)

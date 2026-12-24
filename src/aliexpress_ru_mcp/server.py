@@ -195,7 +195,10 @@ async def aliexpress_read(
 
 @mcp.tool()
 async def aliexpress_wait_for_user(timeout_s: int = 300) -> dict[str, Any]:
-    """Выводит окно Chrome на передний план и ждёт, пока человек пройдёт проверку или войдёт."""
+    """Разворачивает окно Chrome на весь экран и ждёт до 5 минут (300 с), пока человек пройдёт проверку.
+
+    После прохождения окно автоматически сворачивается, чтобы не мешать другим программам.
+    """
     timeout_s = max(15, min(int(timeout_s), 900))
     async with browser.lock:
         state = await browser.wait_until_clear(timeout_s=timeout_s)
